@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ClipboardList, Download, KeyRound, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
-import { api, getStoredApiKey, setStoredApiKey } from '../api/client'
+import { ClipboardList, Download, Loader2, RefreshCw, ShieldCheck } from 'lucide-react'
+import { api } from '../api/client'
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui'
 
 const OPERATION_LABELS = {
@@ -22,7 +22,6 @@ function formatTs(iso) {
 }
 
 export default function AuditPanel({ health }) {
-  const [apiKey, setApiKey] = useState(getStoredApiKey())
   const [events, setEvents] = useState([])
   const [tenantId, setTenantId] = useState('')
   const [loading, setLoading] = useState(false)
@@ -48,11 +47,6 @@ export default function AuditPanel({ health }) {
     loadAudit()
   }, [loadAudit])
 
-  function saveApiKey() {
-    setStoredApiKey(apiKey.trim())
-    loadAudit()
-  }
-
   async function exportCsv() {
     setExporting(true)
     setError('')
@@ -70,30 +64,6 @@ export default function AuditPanel({ health }) {
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle icon={KeyRound}>Credenciais do escritório</CardTitle>
-          <CardDescription>
-            Necessário quando a API exige autenticação multi-tenant (header X-API-Key).
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <label className="flex-1 text-sm">
-              <span className="mb-1 block font-medium text-slate-700">API Key</span>
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="dev-demo-key-change-me"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </label>
-            <Button onClick={saveApiKey}>Salvar e atualizar</Button>
-          </div>
-        </CardContent>
-      </Card>
-
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
