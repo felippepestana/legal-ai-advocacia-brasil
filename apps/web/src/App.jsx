@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   BarChart3,
   Bot,
@@ -11,7 +11,8 @@ import {
   Scale,
   Search,
 } from 'lucide-react'
-import { api } from './api/client'
+import { api, getStoredApiKey, setStoredApiKey } from './api/client'
+import { classifyApiError } from './api/errors'
 import DocumentAnalysis from './components/DocumentAnalysis'
 import DeadlineCalculator from './components/DeadlineCalculator'
 import DocumentValidate from './components/DocumentValidate'
@@ -22,6 +23,7 @@ import AssistantChat from './components/AssistantChat'
 import WorkflowRunner from './components/WorkflowRunner'
 import LegalAnalytics from './components/LegalAnalytics'
 import AuditPanel from './components/AuditPanel'
+import AccessPanel from './components/AccessPanel'
 
 const TABS = [
   { id: 'analysis', label: 'Análise', icon: Brain },
@@ -41,19 +43,64 @@ export default function App() {
   const [health, setHealth] = useState(null)
   const [legalAreas, setLegalAreas] = useState([])
   const [apiError, setApiError] = useState('')
+  const [keyInput, setKeyInput] = useState(getStoredApiKey())
+  const [accessStatus, setAccessStatus] = useState(
+    getStoredApiKey() ? 'checking' : 'missing',
+  )
+  const [accessMessage, setAccessMessage] = useState('')
+
+  const loadProtectedData = useCallback(async () => {
+    setAccessStatus('checking')
+    setAccessMessage('')
+    try {
+      const areas = await api.legalAreas()
+      setLegalAreas(areas.areas || [])
+      setAccessStatus('valid')
+      return true
+    } catch (error) {
+      const result = classifyApiError(error)
+      setLegalAreas([])
+      setAccessStatus(result.status)
+      setAccessMessage(result.message)
+      return false
+    }
+  }, [])
 
   useEffect(() => {
-    Promise.all([api.health(), api.legalAreas()])
-      .then(([h, areas]) => {
+    api
+      .health()
+      .then((h) => {
         setHealth(h)
-        setLegalAreas(areas.areas || [])
+        setApiError('')
+        if (!h.auth_required || getStoredApiKey()) {
+          loadProtectedData()
+        }
       })
       .catch(() => {
-        setApiError(
-          'API indisponível. Inicie o backend: python -m uvicorn services.api.main:app --port 8000',
-        )
+        setApiError('API indisponível no momento. Tente novamente em alguns instantes.')
+        setAccessStatus('unavailable')
       })
-  }, [])
+  }, [loadProtectedData])
+
+  async function handleAccess(event) {
+    event.preventDefault()
+    const normalizedKey = keyInput.trim()
+    if (!normalizedKey) return
+    setStoredApiKey(normalizedKey)
+    const valid = await loadProtectedData()
+    if (!valid) setStoredApiKey('')
+  }
+
+  function handleLogout() {
+    setStoredApiKey('')
+    setKeyInput('')
+    setLegalAreas([])
+    setAccessStatus('missing')
+    setAccessMessage('')
+    setTab('analysis')
+  }
+
+  const accessGranted = health && (!health.auth_required || accessStatus === 'valid')
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
@@ -108,41 +155,58 @@ export default function App() {
           </div>
         </header>
 
-        <nav className="mb-6 flex flex-wrap gap-2">
-          {TABS.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
-                tab === id
-                  ? 'bg-indigo-600 text-white shadow'
-                  : 'bg-white text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Icon className="h-4 w-4" />
-              {label}
-            </button>
-          ))}
-        </nav>
+        {health?.auth_required && (
+          <AccessPanel
+            status={accessStatus}
+            message={accessMessage}
+            keyInput={keyInput}
+            onKeyInputChange={setKeyInput}
+            onSubmit={handleAccess}
+            onLogout={handleLogout}
+          />
+        )}
 
-        {tab === 'analysis' && (
+        {accessGranted && (
+          <nav className="mb-6 flex flex-wrap gap-2">
+            {TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+                  tab === id
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
+
+        {accessGranted && tab === 'analysis' && (
           <DocumentAnalysis
             geminiAvailable={health?.gemini_available}
             legalAreas={legalAreas}
           />
         )}
-        {tab === 'validate' && <DocumentValidate />}
-        {tab === 'deadlines' && <DeadlineCalculator />}
-        {tab === 'calculator' && <LegalCalculator />}
-        {tab === 'search' && <LegalSearch geminiAvailable={health?.gemini_available} />}
-        {tab === 'generation' && (
+        {accessGranted && tab === 'validate' && <DocumentValidate />}
+        {accessGranted && tab === 'deadlines' && <DeadlineCalculator />}
+        {accessGranted && tab === 'calculator' && <LegalCalculator />}
+        {accessGranted && tab === 'search' && (
+          <LegalSearch geminiAvailable={health?.gemini_available} />
+        )}
+        {accessGranted && tab === 'generation' && (
           <DocumentGeneration geminiAvailable={health?.gemini_available} />
         )}
-        {tab === 'workflows' && <WorkflowRunner />}
-        {tab === 'assistant' && <AssistantChat geminiAvailable={health?.gemini_available} />}
-        {tab === 'analytics' && <LegalAnalytics />}
-        {tab === 'audit' && <AuditPanel health={health} />}
+        {accessGranted && tab === 'workflows' && <WorkflowRunner />}
+        {accessGranted && tab === 'assistant' && (
+          <AssistantChat geminiAvailable={health?.gemini_available} />
+        )}
+        {accessGranted && tab === 'analytics' && <LegalAnalytics />}
+        {accessGranted && tab === 'audit' && <AuditPanel health={health} />}
 
         <footer className="mt-12 text-center text-xs text-slate-400">
           Ferramenta de apoio — revisão por advogado habilitado obrigatória antes de protocolo.
