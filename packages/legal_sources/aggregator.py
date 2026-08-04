@@ -63,6 +63,27 @@ def _deserialize_cached(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "hits": hits}
 
 
+def _requested_sources(
+    search_type: str,
+    *,
+    use_datajud: bool,
+    use_legislation: bool,
+    use_jurisprudencias: bool,
+) -> list[str]:
+    requested: list[str] = []
+
+    if search_type in ("jurisprudencia", "mista", "casos", "precedentes") and use_datajud:
+        requested.append("datajud")
+
+    if search_type in ("jurisprudencia", "mista", "precedentes") and use_jurisprudencias:
+        requested.append("jurisprudencias")
+
+    if search_type in ("legislacao", "mista") and use_legislation:
+        requested.extend(["lexml", "senado_legislacao"])
+
+    return requested
+
+
 def search_external_sources(
     query: str,
     search_type: str = "mista",
@@ -77,6 +98,13 @@ def search_external_sources(
     """
     from legal_sources.cache import get_cached, make_cache_key, set_cached
 
+    st = search_type.lower()
+    requested_sources = _requested_sources(
+        st,
+        use_datajud=use_datajud,
+        use_legislation=use_legislation,
+        use_jurisprudencias=use_jurisprudencias,
+    )
     cache_key = make_cache_key(
         query,
         search_type,
@@ -85,11 +113,14 @@ def search_external_sources(
         use_legislation=use_legislation,
         use_jurisprudencias=use_jurisprudencias,
     )
-    cached = get_cached(cache_key)
+    cached = get_cached(
+        cache_key,
+        search_type=search_type,
+        sources=requested_sources,
+    )
     if cached is not None:
         return _deserialize_cached(cached)
 
-    st = search_type.lower()
     all_hits: list[SearchHit] = []
     warnings: list[str] = []
     providers_used: list[str] = []
@@ -132,5 +163,10 @@ def search_external_sources(
         "providers_used": providers_used,
         "cache_hit": False,
     }
-    set_cached(cache_key, _serialize_for_cache(result))
+    set_cached(
+        cache_key,
+        _serialize_for_cache(result),
+        search_type=search_type,
+        sources=requested_sources,
+    )
     return result
