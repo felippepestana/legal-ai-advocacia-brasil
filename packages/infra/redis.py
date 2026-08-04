@@ -19,6 +19,17 @@ def redis_enabled() -> bool:
     return redis_url() is not None
 
 
+def _socket_timeout(env_name: str, default: float) -> float:
+    raw = os.getenv(env_name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(0.1, float(raw))
+    except ValueError:
+        logger.warning("Valor inválido para %s: %r. Usando %.1fs.", env_name, raw, default)
+        return default
+
+
 def get_client() -> Any | None:
     """Cliente Redis lazy; None se REDIS_URL ausente ou conexão falhar."""
     global _client, _client_checked
@@ -33,7 +44,12 @@ def get_client() -> Any | None:
     try:
         import redis
 
-        _client = redis.from_url(redis_url(), decode_responses=True)
+        _client = redis.from_url(
+            redis_url(),
+            decode_responses=True,
+            socket_timeout=_socket_timeout("REDIS_SOCKET_TIMEOUT_SECONDS", 1.0),
+            socket_connect_timeout=_socket_timeout("REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS", 1.0),
+        )
         _client.ping()
         logger.info("Redis conectado")
     except Exception as exc:
