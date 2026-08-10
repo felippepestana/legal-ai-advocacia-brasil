@@ -13,6 +13,10 @@ from legal_sources.senado_legislacao import search_senado_legislacao
 
 logger = logging.getLogger(__name__)
 
+_DATAJUD_TYPES = ("jurisprudencia", "mista", "casos", "precedentes")
+_JURISPRUDENCIAS_TYPES = ("jurisprudencia", "mista", "precedentes")
+_LEGISLATION_TYPES = ("legislacao", "mista")
+
 
 def _dedupe_hits(hits: list[SearchHit]) -> list[SearchHit]:
     seen: set[str] = set()
@@ -63,6 +67,27 @@ def _deserialize_cached(payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "hits": hits}
 
 
+def _requested_sources(
+    search_type: str,
+    *,
+    use_datajud: bool,
+    use_legislation: bool,
+    use_jurisprudencias: bool,
+) -> list[str]:
+    requested: list[str] = []
+
+    if search_type in _DATAJUD_TYPES and use_datajud:
+        requested.append("datajud")
+
+    if search_type in _JURISPRUDENCIAS_TYPES and use_jurisprudencias:
+        requested.append("jurisprudencias")
+
+    if search_type in _LEGISLATION_TYPES and use_legislation:
+        requested.extend(["lexml", "senado_legislacao"])
+
+    return requested
+
+
 def search_external_sources(
     query: str,
     search_type: str = "mista",
@@ -77,6 +102,13 @@ def search_external_sources(
     """
     from legal_sources.cache import get_cached, make_cache_key, set_cached
 
+    st = search_type.lower()
+    requested_sources = _requested_sources(
+        st,
+        use_datajud=use_datajud,
+        use_legislation=use_legislation,
+        use_jurisprudencias=use_jurisprudencias,
+    )
     cache_key = make_cache_key(
         query,
         search_type,
@@ -85,23 +117,26 @@ def search_external_sources(
         use_legislation=use_legislation,
         use_jurisprudencias=use_jurisprudencias,
     )
-    cached = get_cached(cache_key)
+    cached = get_cached(
+        cache_key,
+        search_type=search_type,
+        sources=requested_sources,
+    )
     if cached is not None:
         return _deserialize_cached(cached)
 
-    st = search_type.lower()
     all_hits: list[SearchHit] = []
     warnings: list[str] = []
     providers_used: list[str] = []
 
-    if st in ("jurisprudencia", "mista", "casos", "precedentes") and use_datajud:
+    if st in _DATAJUD_TYPES and use_datajud:
         dj_hits, dj_warn = search_datajud(query, tribunals=tribunals)
         all_hits.extend(dj_hits)
         warnings.extend(dj_warn)
         if dj_hits:
             providers_used.append("datajud")
 
-    if st in ("jurisprudencia", "mista", "precedentes") and use_jurisprudencias:
+    if st in _JURISPRUDENCIAS_TYPES and use_jurisprudencias:
         courts = tribunals or ["stj"]
         j_hits, j_warn = search_jurisprudencias(query, courts=courts)
         all_hits.extend(j_hits)
@@ -109,19 +144,18 @@ def search_external_sources(
         if j_hits:
             providers_used.append("jurisprudencias")
 
-    if st in ("legislacao", "mista"):
-        if use_legislation:
-            lexml_hits, lexml_warn = search_lexml_sru(query)
-            warnings.extend(lexml_warn)
-            if lexml_hits:
-                all_hits.extend(lexml_hits)
-                providers_used.append("lexml")
+    if st in _LEGISLATION_TYPES and use_legislation:
+        lexml_hits, lexml_warn = search_lexml_sru(query)
+        warnings.extend(lexml_warn)
+        if lexml_hits:
+            all_hits.extend(lexml_hits)
+            providers_used.append("lexml")
 
-            sen_hits, sen_warn = search_senado_legislacao(query)
-            all_hits.extend(sen_hits)
-            warnings.extend(sen_warn)
-            if sen_hits:
-                providers_used.append("senado_legislacao")
+        sen_hits, sen_warn = search_senado_legislacao(query)
+        all_hits.extend(sen_hits)
+        warnings.extend(sen_warn)
+        if sen_hits:
+            providers_used.append("senado_legislacao")
 
     all_hits = _dedupe_hits(all_hits)
     all_hits.sort(key=lambda h: h.relevance_score, reverse=True)
@@ -132,5 +166,10 @@ def search_external_sources(
         "providers_used": providers_used,
         "cache_hit": False,
     }
-    set_cached(cache_key, _serialize_for_cache(result))
+    set_cached(
+        cache_key,
+        _serialize_for_cache(result),
+        search_type=search_type,
+        sources=requested_sources,
+    )
     return result
