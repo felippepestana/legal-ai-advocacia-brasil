@@ -1,0 +1,138 @@
+name: Preview Deploy
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  GCP_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
+  GCP_REGION: southamerica-east1
+  API_SERVICE: advocacia-api
+  REGISTRY: gcr.io/${{ secrets.GCP_PROJECT_ID }}
+
+jobs:
+  # ============================================
+  # Deploy preview on PR open/update
+  # ============================================
+  deploy-preview:
+    name: Deploy Preview
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build preview image
+        run: |
+          gcloud builds submit \
+            --project "$GCP_PROJECT" \
+            --tag "$REGISTRY/$API_SERVICE:pr-${{ github.event.pull_request.number }}" \
+            --timeout=600s
+
+      - name: Deploy preview service
+        run: |
+          SERVICE_NAME="$API_SERVICE-pr-${{ github.event.pull_request.number }}"
+          gcloud run deploy "$SERVICE_NAME" \
+            --project "$GCP_PROJECT" \
+            --image "$REGISTRY/$API_SERVICE:pr-${{ github.event.pull_request.number }}" \
+            --region "$GCP_REGION" \
+            --platform managed \
+            --allow-unauthenticated \
+            --memory 512Mi \
+            --cpu 1 \
+            --min-instances 0 \
+            --max-instances 1 \
+            --set-env-vars "AI_BACKEND=vertex,GOOGLE_CLOUD_PROJECT=$GCP_PROJECT,VERTEX_LOCATION=$GCP_REGION,LOG_FORMAT=json,SEARCH_CACHE_ENABLED=true"
+
+      - name: Get preview URL
+        id: url
+        run: |
+          SERVICE_NAME="$API_SERVICE-pr-${{ github.event.pull_request.number }}"
+          URL=$(gcloud run services describe "$SERVICE_NAME" \
+            --project "$GCP_PROJECT" \
+            --region "$GCP_REGION" \
+            --format 'value(status.url)')
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+
+      - name: Comment preview URL on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const url = '${{ steps.url.outputs.url }}';
+            const body = `## \u{1F680} Preview Deploy\n\n**API:** ${url}\n**Health:** ${url}/v1/health\n**Docs:** ${url}/docs\n\n_This preview will be automatically deleted when the PR is closed._`;
+
+            // Find existing comment to update
+            const comments = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.data.find(c =>
+              c.body.includes('Preview Deploy') && c.user.type === 'Bot'
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+  # ============================================
+  # Cleanup: delete preview on PR close
+  # ============================================
+  cleanup-preview:
+    name: Cleanup Preview
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Delete preview service
+        run: |
+          SERVICE_NAME="$API_SERVICE-pr-${{ github.event.pull_request.number }}"
+          echo "Deleting preview: $SERVICE_NAME"
+          gcloud run services delete "$SERVICE_NAME" \
+            --project "$GCP_PROJECT" \
+            --region "$GCP_REGION" \
+            --quiet || echo "Service already deleted or not found"
+
+      - name: Delete preview image
+        run: |
+          gcloud container images delete \
+            "$REGISTRY/$API_SERVICE:pr-${{ github.event.pull_request.number }}" \
+            --project "$GCP_PROJECT" \
+            --quiet --force-delete-tags || echo "Image already deleted"
