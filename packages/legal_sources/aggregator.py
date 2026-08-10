@@ -1,3 +1,8 @@
+"""Agregador de fontes jurídicas externas com ranking ponderado.
+
+Orquestra conectores (DataJud, STF, Jurisprudências.ai, LexML, Senado)
+e aplica ranking contextual nos resultados consolidados.
+"""
 from __future__ import annotations
 
 import json
@@ -9,11 +14,14 @@ from legal_sources.base import SearchHit
 from legal_sources.datajud import search_datajud
 from legal_sources.jurisprudencias import search_jurisprudencias
 from legal_sources.lexml import search_lexml_sru
+from legal_sources.ranking import rerank_hits
 from legal_sources.senado_legislacao import search_senado_legislacao
+from legal_sources.stf import search_stf
 
 logger = logging.getLogger(__name__)
 
 _DATAJUD_TYPES = ("jurisprudencia", "mista", "casos", "precedentes")
+_STF_TYPES = ("jurisprudencia", "mista", "precedentes", "constitucional")
 _JURISPRUDENCIAS_TYPES = ("jurisprudencia", "mista", "precedentes")
 _LEGISLATION_TYPES = ("legislacao", "mista")
 
@@ -71,6 +79,7 @@ def _requested_sources(
     search_type: str,
     *,
     use_datajud: bool,
+    use_stf: bool,
     use_legislation: bool,
     use_jurisprudencias: bool,
 ) -> list[str]:
@@ -78,6 +87,9 @@ def _requested_sources(
 
     if search_type in _DATAJUD_TYPES and use_datajud:
         requested.append("datajud")
+
+    if search_type in _STF_TYPES and use_stf:
+        requested.append("stf")
 
     if search_type in _JURISPRUDENCIAS_TYPES and use_jurisprudencias:
         requested.append("jurisprudencias")
@@ -94,11 +106,25 @@ def search_external_sources(
     *,
     tribunals: list[str] | None = None,
     use_datajud: bool = True,
+    use_stf: bool = True,
     use_legislation: bool = True,
     use_jurisprudencias: bool = True,
+    explain_ranking: bool = False,
 ) -> dict[str, Any]:
-    """
-    Agrega fontes públicas conforme o tipo de pesquisa.
+    """Agrega fontes públicas conforme o tipo de pesquisa.
+
+    Args:
+        query: Consulta textual.
+        search_type: Tipo de pesquisa (mista, jurisprudencia, legislacao, etc).
+        tribunals: Tribunais específicos a consultar.
+        use_datajud: Incluir DataJud (metadados processuais).
+        use_stf: Incluir STF (jurisprudência direta com ementas).
+        use_legislation: Incluir LexML + Senado (legislação).
+        use_jurisprudencias: Incluir Jurisprudências.ai (acórdãos full-text).
+        explain_ranking: Se True, inclui explicação do ranking nos metadados.
+
+    Returns:
+        Dict com hits, warnings, providers_used, cache_hit.
     """
     from legal_sources.cache import get_cached, make_cache_key, set_cached
 
@@ -106,6 +132,7 @@ def search_external_sources(
     requested_sources = _requested_sources(
         st,
         use_datajud=use_datajud,
+        use_stf=use_stf,
         use_legislation=use_legislation,
         use_jurisprudencias=use_jurisprudencias,
     )
@@ -129,6 +156,15 @@ def search_external_sources(
     warnings: list[str] = []
     providers_used: list[str] = []
 
+    # === STF (direto, com ementas completas) ===
+    if st in _STF_TYPES and use_stf:
+        stf_hits, stf_warn = search_stf(query)
+        all_hits.extend(stf_hits)
+        warnings.extend(stf_warn)
+        if stf_hits:
+            providers_used.append("stf")
+
+    # === DataJud (metadados processuais em múltiplos tribunais) ===
     if st in _DATAJUD_TYPES and use_datajud:
         dj_hits, dj_warn = search_datajud(query, tribunals=tribunals)
         all_hits.extend(dj_hits)
@@ -136,6 +172,7 @@ def search_external_sources(
         if dj_hits:
             providers_used.append("datajud")
 
+    # === Jurisprudências.ai (acórdãos com texto integral) ===
     if st in _JURISPRUDENCIAS_TYPES and use_jurisprudencias:
         courts = tribunals or ["stj"]
         j_hits, j_warn = search_jurisprudencias(query, courts=courts)
@@ -144,6 +181,7 @@ def search_external_sources(
         if j_hits:
             providers_used.append("jurisprudencias")
 
+    # === Legislação (LexML + Senado) ===
     if st in _LEGISLATION_TYPES and use_legislation:
         lexml_hits, lexml_warn = search_lexml_sru(query)
         warnings.extend(lexml_warn)
@@ -157,8 +195,9 @@ def search_external_sources(
         if sen_hits:
             providers_used.append("senado_legislacao")
 
+    # === Deduplicar e Ranquear ===
     all_hits = _dedupe_hits(all_hits)
-    all_hits.sort(key=lambda h: h.relevance_score, reverse=True)
+    all_hits = rerank_hits(all_hits, explain=explain_ranking)
 
     result = {
         "hits": all_hits,
