@@ -20,3 +20,6 @@ apps/web/dist/
 Thumbs.db
 desktop.ini
 *.zip
+
+# Local Netlify folder
+.netlify

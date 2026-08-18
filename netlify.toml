@@ -1,0 +1,87 @@
+# Netlify configuration.
+#
+# No build command or base directory is declared here — those remain managed in
+# the Netlify UI. Only the publish directory is set, for the reason below.
+
+# ---------------------------------------------------------------------------
+# Publish directory
+# ---------------------------------------------------------------------------
+# Serve only `public/`, never the repository root.
+#
+# With no publish directory configured, Netlify published the repository root,
+# which made the whole project readable over HTTP: the Python sources at the
+# root, `apps/`, `packages/`, `services/`, `scripts/`, `tests/`, the container
+# and Compose files, internal JSON reports, and the edge function source under
+# `netlify/`. None of it is website content and nothing on the site links to it.
+#
+# Restricting the publish directory is the only robust fix: Netlify redirects
+# accept `*` only at the end of a path, so source files cannot be excluded by
+# extension (a rule like `/*.py` does not match). An allowlist by directory is
+# correct by construction — anything not placed in `public/` is not served.
+#
+# Add files to `public/` to publish them. To serve the built frontend from here
+# instead, point `publish` at `apps/web/dist` and add the matching build command
+# (`npm --prefix apps/web ci && npm --prefix apps/web run build`); note that the
+# app reads its API base from `VITE_API_URL`, which would need to be set for the
+# frontend to reach the backend.
+[build]
+  publish = "public"
+
+# ---------------------------------------------------------------------------
+# Markdown for AI agents
+# ---------------------------------------------------------------------------
+# Serves Markdown instead of HTML to clients that send `Accept: text/markdown`.
+# Implementation and testing instructions: netlify/edge-functions/markdown-for-agents.ts
+#
+#   Test:  curl -H "Accept: text/markdown" https://your-site.netlify.app/path
+#   Local: netlify dev --port 8889
+#
+# `path` is the content scope: every page of the site. Add another pattern to
+# `path` to widen it (path = ["/*", "/docs/*"]), or add a pattern to
+# `excludedPath` to take routes out of scope — exclusions always win.
+[[edge_functions]]
+function = "markdown-for-agents"
+path = "/*"
+excludedPath = [
+  # API endpoints and platform internals — not content pages.
+  "/v1/*",
+  "/api/*",
+  "/.netlify/*",
+  "/health",
+  # Build output and static asset directories.
+  "/assets/*",
+  "/static/*",
+  # Asset and non-HTML file types.
+  "/*.js",
+  "/*.mjs",
+  "/*.jsx",
+  "/*.css",
+  "/*.map",
+  "/*.json",
+  "/*.xml",
+  "/*.txt",
+  "/*.csv",
+  "/*.py",
+  # Source documents that are already Markdown.
+  "/*.md",
+  # Images, fonts, media and archives.
+  "/*.ico",
+  "/*.png",
+  "/*.jpg",
+  "/*.jpeg",
+  "/*.gif",
+  "/*.svg",
+  "/*.webp",
+  "/*.avif",
+  "/*.woff",
+  "/*.woff2",
+  "/*.ttf",
+  "/*.otf",
+  "/*.eot",
+  "/*.mp4",
+  "/*.webm",
+  "/*.mp3",
+  "/*.pdf",
+  "/*.zip",
+  # Add project-specific exclusions below this line.
+]
